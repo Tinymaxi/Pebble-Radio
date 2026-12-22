@@ -1,7 +1,7 @@
 # Pebble Radio
 
 A music player the size of a fist. Plug it in and it plays: no screen, no app, no account, just a
-switch, two buttons and a speaker, in a housing I designed and printed myself.
+switch, two buttons and a speaker, in a housing from my own 3D printer.
 
 Inside is a Raspberry Pi Zero W, a computer that normally takes a minute and a half to start. This
 one plays its first note **4.7 seconds** after the Linux kernel wakes up, and the first song two
@@ -82,23 +82,23 @@ A few details that took some thought:
 
 ## Adding songs
 
-<img src="images/song-page.png" width="250" align="right" alt="The song page on a phone: a list of songs with their sizes, a button to add more, and two uploads with progress bars">
-
 Hold both buttons for three seconds. Four rising notes, and after five to ten seconds a ping: the
 Wi-Fi *Pebble Radio* is on. Join it with a phone (it has a password), open `http://pebble.local`, and
 add or delete songs. The radio pings for each one that has arrived.
+
+<p align="center">
+  <img src="images/song-page.png" width="270" alt="The song page on a phone: a list of songs with their sizes, a button to add more, and two uploads with progress bars">
+</p>
+
+*(The songs in the picture are made up. Any resemblance to real hits would be nice.)*
 
 *Done*, both buttons again, or ten minutes without use, and the page and its Wi-Fi are gone. The
 radio makes its list anew and plays on. For the rest of the day nothing of all this is running, so
 it costs no start-up time either.
 
-The first version used the Wi-Fi at home. That was less to build, and it didn't work: the Pi's tiny
-antenna sits underneath two other boards, and from my room the phone never got through. With its own
-Wi-Fi the radio doesn't care where it is.
-
-*(The songs in the picture are made up. Any resemblance to real hits would be nice.)*
-
-<br clear="right">
+The first version used the Wi-Fi at home. That was less to build, but the Pi's tiny antenna sits
+underneath two other boards, and in my room the page didn't load. With its own Wi-Fi the phone only
+has to be near the radio, not the radio near the router.
 
 ---
 
@@ -214,10 +214,10 @@ To build one yourself, start with [docs/setup.md](docs/setup.md) and [housing/](
 
 ## How it was made
 
-The idea, the choice of parts, the wiring, the measuring, the printing, the assembly and all the
-decisions are mine. The programs and the CAD scripts I wrote together with
-[Claude Code](https://claude.com/claude-code): I said what the radio should do, tried every version
-on the real thing, and came back with what was wrong with it, multimeter in hand.
+The idea, the choice of parts, the wiring, the measuring, the printing and the assembly are mine, and
+so is every decision about what the radio does and how it looks. The programs, the tests and the CAD
+scripts were written by [Claude Code](https://claude.com/claude-code), to my instructions: I said what
+I wanted, tried it on the real thing, and came back with what was wrong with it, multimeter in hand.
 
 ## License
 

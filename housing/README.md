@@ -58,10 +58,10 @@ one with one dot first.
 
 ## Hanging it up
 
-The eye is 8 mm thick and made for a small carabiner. I calculated a pull of 10 kg, many times what
+The eye is 8 mm thick and made for a small carabiner. The sums for a pull of 10 kg, many times what
 the radio weighs: at most 11 MPa in the eye, and in the housing around it 25 MPa along the layers and
-16 MPa across them. PLA takes roughly 50 along and 25 to 30 across. That is arithmetic, though. I
-haven't hung 10 kg on it.
+16 MPa across them. PLA takes roughly 50 along and 25 to 30 across. That is arithmetic, though.
+Nobody has hung 10 kg on it.
 
 ## Changing it
 

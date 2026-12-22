@@ -26,5 +26,5 @@ python3 housing/build.py     # builds and checks the housing (needs solidcraft-c
   before anything is plugged in.
 - The files in `housing/print` and `housing/cad` come from `housing/build.py`. Change the program, not
   the files.
-- No Wi-Fi names, passwords, addresses or songs in this repository.
+- No home Wi-Fi names, passwords, addresses or real songs in this repository.
 - Plain, short British English, in comments too.
