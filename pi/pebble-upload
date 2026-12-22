@@ -1,0 +1,549 @@
+#!/usr/bin/python3
+"""Pebble Radio, song page: add and delete songs from a phone.
+
+pebble-control starts this program when both buttons are held for 3 seconds. The radio then opens
+its own WiFi, "Pebble Radio" (with a password), so the page works anywhere, however weak the home
+WiFi is. The page is http://pebble.local or http://10.42.0.1, and it saves MP3s in /home/pi/Music.
+
+It ends by itself: with "Done" on the page, when both buttons are held again (SIGTERM), or after
+10 minutes without use. Then its WiFi goes off and the radio returns to the one it came from. The
+rest of the time nothing of it runs, so the radio starts just as fast as it would without it.
+
+To set or change the WiFi password:   sudo pebble-upload --wifi-password
+
+For tests on another computer these environment variables replace the usual places and times:
+PEBBLE_MUSIC, PEBBLE_PORT, PEBBLE_IDLE, PEBBLE_LONGEST, PEBBLE_SOUNDS, PEBBLE_KEEP_FREE,
+PEBBLE_HOTSPOT ("" = no own WiFi), PEBBLE_TOOLS (a folder with a pretend nmcli and so on),
+PEBBLE_NM_DIR and PEBBLE_LOG.
+"""
+import http.server
+import json
+import os
+import pwd
+import shutil
+import signal
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+
+MUSIC = os.environ.get("PEBBLE_MUSIC", "/home/pi/Music")
+PORT = int(os.environ.get("PEBBLE_PORT", "80"))
+IDLE = float(os.environ.get("PEBBLE_IDLE", "600"))         # seconds without use before it ends
+LONGEST = float(os.environ.get("PEBBLE_LONGEST", "3600"))  # it ends after an hour, whatever happens
+SOUNDS = os.environ.get("PEBBLE_SOUNDS", "/usr/local/share/pebble")
+KEEP_FREE = int(os.environ.get("PEBBLE_KEEP_FREE", str(300 << 20)))  # bytes that stay free on the card
+CHUNK = 1 << 16
+HOTSPOT = os.environ.get("PEBBLE_HOTSPOT", "pebble-hotspot")  # the own WiFi's profile; "" = none
+TOOLS = os.environ.get("PEBBLE_TOOLS", "")
+LOGBOOK = os.environ.get("PEBBLE_LOG", "/var/log/pebble-upload.log")  # on the card: survives a restart
+NM_DIR = os.environ.get("PEBBLE_NM_DIR", "/etc/NetworkManager/system-connections")
+SSID = "Pebble Radio"
+
+began = last = time.monotonic()
+busy = 0                               # uploads running at the moment
+lock = threading.Lock()
+server = book = None
+
+
+def log(*a):
+    print("upload:", *a, file=sys.stderr, flush=True)
+    if book:
+        book.write(time.strftime("%d.%m.%Y %H:%M:%S  ") + " ".join(map(str, a)) + "\n")
+
+
+def sound(name):
+    """Plays a short sound on the radio, without waiting for it."""
+    log("sound", name)
+    path = os.path.join(SOUNDS, name + ".wav")
+    if os.path.exists(path):
+        try:
+            subprocess.Popen(["aplay", "-q", "-D", "plughw:CARD=sndrpijustboomd", path],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        except OSError as e:
+            log("no sound:", e)
+
+
+# ---- Songs ----------------------------------------------------------------------------------
+
+
+def clean(name):
+    """The name to save a song under, or None if it isn't an MP3."""
+    name = name.replace("\\", "/").split("/")[-1]
+    name = "".join(c for c in name if c.isprintable()).strip().lstrip(".").strip()
+    if len(name) < 5 or not name.lower().endswith(".mp3"):
+        return None
+    stem = name[:-4]
+    while len((stem + ".mp3").encode()) > 200:
+        stem = stem[:-1]
+    return stem.rstrip() + ".mp3"
+
+
+def is_mp3(b):
+    """True if the data starts with an ID3 tag or an MP3 frame."""
+    return b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0)
+
+
+def sync_dir():
+    """Makes sure a new name is safe on the card, even if the power goes."""
+    fd = os.open(MUSIC, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def songs():
+    """The songs in the order the radio plays them, which is by file name."""
+    out = []
+    for n in sorted(os.listdir(MUSIC)):
+        p = os.path.join(MUSIC, n)
+        if not n.startswith(".") and n.lower().endswith(".mp3") and os.path.isfile(p):
+            out.append({"name": n, "size": os.path.getsize(p)})
+    return {"songs": out, "free": shutil.disk_usage(MUSIC).free}
+
+
+# ---- The page -------------------------------------------------------------------------------
+
+
+def stop():
+    threading.Thread(target=server.shutdown, daemon=True).start()
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    timeout = 120                      # a browser that stops sending for 2 minutes is given up
+
+    def log_message(self, *a):
+        pass
+
+    def touch(self):
+        global last
+        last = time.monotonic()
+
+    def reply(self, code, body, kind="application/json"):
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def target(self):
+        u = urllib.parse.urlsplit(self.path)
+        return u.path, urllib.parse.parse_qs(u.query).get("name", [""])[0]
+
+    def do_GET(self):
+        self.touch()
+        path, _ = self.target()
+        if path == "/":
+            self.reply(200, PAGE, "text/html")
+        elif path == "/songs":
+            self.reply(200, songs())
+        else:
+            self.reply(404, {"error": "Not found."})
+
+    def do_POST(self):
+        self.touch()
+        path, name = self.target()
+        if path == "/upload":
+            self.upload(name)
+        elif path == "/delete":
+            self.delete(name)
+        elif path == "/done":
+            self.reply(200, {"ok": True})
+            log("Done on the page")
+            stop()
+        else:
+            self.reply(404, {"error": "Not found."})
+
+    def upload(self, raw):
+        """Saves a song: first under a hidden name, and under its own only once it is complete."""
+        global busy
+        name = clean(raw)
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            size = -1
+        if not name:
+            return self.reply(400, {"error": "Only MP3 files, please."})
+        if size <= 0:
+            return self.reply(411, {"error": "The browser sent no length."})
+        free = shutil.disk_usage(MUSIC).free
+        if size + KEEP_FREE > free:
+            return self.reply(507, {"error": "Not enough room on the card (%d MB free)." % (free >> 20)})
+        tmp = os.path.join(MUSIC, ".upload-%d-%d.part" % (os.getpid(), threading.get_ident()))
+        got, why = 0, None
+        with lock:
+            busy += 1
+        try:
+            with open(tmp, "wb") as f:
+                while got < size:
+                    b = self.rfile.read(min(CHUNK, size - got))
+                    if not b:
+                        break
+                    if got == 0 and not is_mp3(b):
+                        why = "That is not an MP3."
+                        break
+                    f.write(b)
+                    got += len(b)
+                    self.touch()
+                f.flush()
+                os.fsync(f.fileno())
+            if why is None and got == size:
+                os.replace(tmp, os.path.join(MUSIC, name))
+                sync_dir()
+        except OSError as e:
+            why = "Could not save it: %s" % (e.strerror or e)
+        finally:
+            with lock:
+                busy -= 1
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        if why:
+            log("refused", repr(raw), why)
+            return self.reply(400, {"error": why})
+        if got != size:
+            log("cut off", repr(name), got, "of", size, "bytes")
+            return
+        log("saved", repr(name), size, "bytes")
+        sound("song")
+        self.reply(200, {"ok": True, "name": name})
+
+    def delete(self, raw):
+        p = os.path.join(MUSIC, raw)
+        if not raw or clean(raw) != raw or not os.path.isfile(p):
+            return self.reply(404, {"error": "No such song."})
+        os.remove(p)
+        sync_dir()
+        log("deleted", repr(raw))
+        self.reply(200, {"ok": True})
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        """Listens on IPv4 and IPv6, without the slow name lookup of the standard version."""
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "pebble", self.server_address[1]
+
+    def handle_error(self, request, client_address):
+        """One line in the log instead of a long trace."""
+        log("connection trouble:", sys.exc_info()[1])
+
+
+def watch():
+    """Ends the page after IDLE seconds without use. A running upload counts as use."""
+    while True:
+        time.sleep(min(5, IDLE / 4))
+        t = time.monotonic()
+        with lock:
+            uploading = busy
+        if (not uploading and t - last > IDLE) or t - began > LONGEST:
+            log("no use for %d s, ending" % (t - last) if t - began <= LONGEST
+                else "an hour is over, ending")
+            stop()
+            return
+
+
+def serve():
+    """The page itself, until "Done", SIGTERM or IDLE seconds without use."""
+    global server
+    try:
+        Server.address_family = socket.AF_INET6
+        server = Server(("::", PORT), Page)
+    except OSError:
+        Server.address_family = socket.AF_INET
+        server = Server(("", PORT), Page)
+    if os.getuid() == 0:               # port 80 needs root, the page doesn't: it goes on as the
+        st = os.stat(MUSIC)            # owner of the music folder, who then also owns the songs
+        user = pwd.getpwuid(st.st_uid)
+        os.initgroups(user.pw_name, st.st_gid)
+        os.setgid(st.st_gid)
+        os.setuid(st.st_uid)
+    os.umask(0o022)
+    signal.signal(signal.SIGTERM, lambda *a: (log("told to stop"), stop()))
+    threading.Thread(target=watch, daemon=True).start()
+    log("ready on port", PORT)
+    server.serve_forever(poll_interval=0.5)
+    server.server_close()
+    log("ended")
+
+
+# ---- The radio's own WiFi -------------------------------------------------------------------
+
+
+def tool(name):
+    """The full path of a system tool, as pebble-control starts this program without a PATH."""
+    return os.path.join(TOOLS or ("/usr/sbin" if name == "modprobe" else "/usr/bin"), name)
+
+
+def run(name, *args, wait=30):
+    try:
+        r = subprocess.run([tool(name), *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", timeout=wait)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+
+
+def nm(*args, wait=30):
+    """Asks NetworkManager, which runs the Pi's WiFi."""
+    ok, out = run("nmcli", "--wait", str(wait), *args, wait=wait + 15)
+    return ok, " ".join(out.split())
+
+
+def open_logbook():
+    """The logbook stays on the card. The Pi's own log is lost at every restart."""
+    global book
+    try:
+        if os.path.exists(LOGBOOK) and os.path.getsize(LOGBOOK) > 400000:
+            with open(LOGBOOK, "rb") as f:     # keep only the newer half
+                f.seek(-200000, os.SEEK_END)
+                newer = f.read()
+            with open(LOGBOOK, "wb") as f:
+                f.write(newer)
+        book = open(LOGBOOK, "a", buffering=1, errors="replace")
+        os.chmod(LOGBOOK, 0o600)
+    except OSError as e:
+        log("no logbook:", e)
+
+
+def evidence():
+    """Writes into the logbook what the WiFi did before it failed, to find the reason later."""
+    if not book:
+        return
+    for cmd in (("nmcli", "device"),
+                ("journalctl", "-k", "-n", "40", "--no-pager", "-o", "short-monotonic"),
+                ("journalctl", "-b", "-n", "200", "--no-pager", "-o", "short-monotonic",
+                 "-u", "NetworkManager", "-u", "wpa_supplicant")):
+        book.write("    | " + run(*cmd)[1].replace("\n", "\n    | ") + "\n")
+    os.fsync(book.fileno())
+
+
+def fresh_wifi(everything):
+    """The WiFi got stuck: starts its driver and helper afresh, or NetworkManager as well."""
+    log("starting the WiFi afresh" + (", with NetworkManager" if everything else ""))
+    if everything:
+        run("systemctl", "stop", "NetworkManager")
+    run("systemctl", "stop", "wpa_supplicant")     # NetworkManager starts it again when it needs it
+    run("modprobe", "-r", "brcmfmac_cyw", "brcmfmac")
+    ok, out = run("modprobe", "brcmfmac")
+    if everything:
+        ok, out = run("systemctl", "start", "NetworkManager", wait=90)
+    for i in range(20):                # until it is usable again: state 30 (disconnected) or higher
+        ok, out = nm("-g", "GENERAL.STATE", "device", "show", "wlan0", wait=5)
+        if ok and out.split(" ")[0].isdigit() and int(out.split(" ")[0]) >= 30:
+            return
+        time.sleep(1)
+    log("the WiFi did not come back:", out)
+
+
+def set_password():
+    """sudo pebble-upload --wifi-password: sets up the own WiFi, or changes its password."""
+    import getpass
+    import uuid
+    if os.getuid() != 0 and "PEBBLE_NM_DIR" not in os.environ:
+        sys.exit("Please start it with sudo:   sudo pebble-upload --wifi-password")
+    print('Password for the radio\'s own WiFi "%s": 8 to 63 letters, digits or signs '
+          '(no umlauts, no space at either end).' % SSID)
+    try:
+        while True:
+            pw = getpass.getpass("New password: ")
+            if not (8 <= len(pw) <= 63 and pw.isascii() and pw.isprintable() and pw == pw.strip()):
+                print("That can't be a WiFi password, please try another.")
+                continue
+            if getpass.getpass("Once more: ") == pw:
+                break
+            print("The two were not the same, please start again.")
+    except (EOFError, KeyboardInterrupt):
+        print("\nNothing changed.")
+        sys.exit(1)
+    path = os.path.join(NM_DIR, HOTSPOT + ".nmconnection")
+    uid = ""
+    try:                               # a new password keeps the same profile
+        with open(path) as f:
+            uid = next((line[5:].strip() for line in f if line.startswith("uuid=")), "")
+    except OSError:
+        pass
+    text = ("[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=wlan0\nautoconnect=false\n\n"
+            "[wifi]\nmode=ap\nssid=%s\nband=bg\n\n"
+            "[wifi-security]\nkey-mgmt=wpa-psk\nproto=rsn\npairwise=ccmp\ngroup=ccmp\npmf=1\n"
+            "psk=%s\n\n"
+            "[ipv4]\nmethod=shared\naddress1=10.42.0.1/24\n\n[ipv6]\nmethod=disabled\n"
+            % (HOTSPOT, uid or uuid.uuid4(), SSID, pw.replace("\\", "\\\\")))
+    tmp = os.path.join(NM_DIR, ".%s.new" % HOTSPOT)    # a hidden name: NetworkManager never reads it
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    ok, out = nm("connection", "load", path, wait=10)
+    print('Done: the radio\'s own WiFi "%s" has its new password.' % SSID if ok
+          else "NetworkManager did not take it: " + out)
+    sys.exit(0 if ok else 1)
+
+
+def main():
+    if sys.argv[1:] == ["--wifi-password"]:
+        return set_password()
+    for n in os.listdir(MUSIC):        # left over if the page was stopped in the middle of a song
+        if n.startswith(".upload-") and n.endswith(".part"):
+            os.remove(os.path.join(MUSIC, n))
+    if not HOTSPOT or not os.path.exists(tool("nmcli")):
+        return serve()
+    open_logbook()
+    log("song page wanted, %d s after the start" % time.monotonic())
+    page = os.fork()                   # the page is a process of its own; this one stays root for the WiFi
+    if page == 0:
+        try:
+            serve()
+        except Exception:
+            traceback.print_exc()
+            os._exit(1)
+        os._exit(0)
+
+    gone = False
+
+    def page_gone(wait=False):
+        nonlocal gone
+        if not gone:
+            try:
+                gone = os.waitpid(page, 0 if wait else os.WNOHANG)[0] == page
+            except ChildProcessError:
+                gone = True
+        return gone
+
+    def end_page(*a):                  # both buttons held again: the page ends first, then its WiFi
+        if not gone:
+            os.kill(page, signal.SIGTERM)
+    signal.signal(signal.SIGTERM, end_page)
+    ok, home = nm("-g", "GENERAL.CON-UUID", "device", "show", "wlan0")  # the WiFi to go back to
+    home = home if ok else ""
+    for i in range(3):
+        if i:
+            fresh_wifi(everything=i == 2)
+        ok, out = nm("connection", "up", HOTSPOT, wait=20)
+        log('own WiFi "%s" is on' % SSID if ok else "own WiFi did not start: " + out)
+        no_profile = "unknown connection" in out       # no password set yet: only on the home WiFi
+        if not ok and not no_profile:
+            evidence()
+        if ok or no_profile or page_gone():
+            break
+    if ok and not page_gone():
+        sound("song")                  # a ping: from now on the phone can see "Pebble Radio"
+    elif not ok and not no_profile:
+        end_page()                     # no WiFi, no page: the closing notes tell that it did not work
+    page_gone(wait=True)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for i in range(3):                 # it must never stay on by mistake
+        ok, out = nm("connection", "down", HOTSPOT, wait=15)
+        log("own WiFi is off" if ok else "own WiFi off: " + out)
+        if ok or "not an active connection" in out:
+            break
+        time.sleep(1)
+    if home:                           # straight back; if that fails, NetworkManager keeps looking
+        ok, out = nm("connection", "up", "uuid", home, wait=0)
+        log("going back to the home WiFi" if ok else "back to the home WiFi: " + out)
+    if book:
+        os.fsync(book.fileno())
+
+
+PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble Radio songs</title>
+<style>
+:root{--ink:#26215C;--soft:#6b6780;--line:#e4e1f3;--purple:#534AB7;--bg:#faf9ff}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:560px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;font-weight:600;margin:0 0 4px}
+p.sub{color:var(--soft);margin:0 0 20px;font-size:14px}
+ol{list-style:none;margin:0 0 16px;padding:0;border:1px solid var(--line);border-radius:12px;background:#fff}
+li{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .n{color:var(--soft);width:1.6em;text-align:right;font-size:14px}
+li .t{flex:1;overflow-wrap:anywhere}
+li .s{color:var(--soft);font-size:13px;white-space:nowrap}
+li button{border:0;background:none;color:var(--soft);font-size:18px;cursor:pointer;padding:2px 6px;border-radius:6px}
+li button:hover{background:#f3e8ea;color:#A32D2D}
+li.none{color:var(--soft);justify-content:center}
+.add{display:block;text-align:center;padding:14px;border-radius:12px;background:var(--purple);color:#fff;font-weight:600;cursor:pointer}
+.add input{display:none}
+#jobs{margin:12px 0 0;padding:0;list-style:none}
+#jobs li{border:0;padding:6px 2px;flex-wrap:wrap}
+#jobs .bar{flex-basis:100%;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+#jobs .bar i{display:block;height:100%;width:0;background:var(--purple)}
+#jobs .ok{color:#0F6E56}#jobs .bad{color:#A32D2D}
+.foot{display:flex;justify-content:space-between;align-items:center;margin-top:24px;color:var(--soft);font-size:14px}
+#done{border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 18px;border-radius:10px;font-size:15px;cursor:pointer}
+#off{display:none;padding:16px;border-radius:12px;background:#fff;border:1px solid var(--line)}
+</style></head><body><main>
+<h1>Pebble Radio songs</h1>
+<p class="sub">The radio plays them in this order, by file name. After 10 minutes without use, this page and the radio's own WiFi switch off.</p>
+<div id="on">
+<ol id="songs"><li class="none">Loading...</li></ol>
+<label class="add">Add songs (MP3)<input id="pick" type="file" multiple accept=".mp3,audio/mpeg"></label>
+<ul id="jobs"></ul>
+<div class="foot"><span id="free"></span><button id="done">Done</button></div>
+</div>
+<div id="off">The song page is off now. To open it again, hold both buttons on the radio for 3 seconds.</div>
+</main><script>
+const $=s=>document.querySelector(s);
+const mb=n=>(n/1048576).toFixed(1)+' MB';
+function off(){$('#on').style.display='none';$('#off').style.display='block'}
+async function load(){
+  let d;try{d=await (await fetch('/songs')).json()}catch(e){return off()}
+  const ol=$('#songs');ol.innerHTML='';
+  if(!d.songs.length)ol.innerHTML='<li class="none">No songs yet.</li>';
+  d.songs.forEach((s,i)=>{const li=document.createElement('li');
+    li.innerHTML='<span class="n">'+(i+1)+'</span><span class="t"></span><span class="s">'+mb(s.size)+'</span><button title="Delete">&#x2715;</button>';
+    li.querySelector('.t').textContent=s.name;li.querySelector('button').onclick=()=>del(s.name);ol.appendChild(li)});
+  $('#free').textContent=mb(d.free)+' free on the card';
+}
+async function del(name){
+  if(!confirm('Delete "'+name+'" from the radio?'))return;
+  try{await fetch('/delete?name='+encodeURIComponent(name),{method:'POST'})}catch(e){return off()}
+  load();
+}
+function looksMp3(f){return new Promise(ok=>{const r=new FileReader();
+  r.onload=()=>{const b=new Uint8Array(r.result);ok((b[0]==73&&b[1]==68&&b[2]==51)||(b[0]==255&&(b[1]&224)==224))};
+  r.onerror=()=>ok(false);r.readAsArrayBuffer(f.slice(0,4))})}
+function job(name){const li=document.createElement('li');
+  li.innerHTML='<span class="t"></span><span class="s">waiting</span><span class="bar"><i></i></span>';
+  li.querySelector('.t').textContent=name;$('#jobs').appendChild(li);
+  const s=li.querySelector('.s'),bar=li.querySelector('i');
+  return{bar:x=>{bar.style.width=Math.round(x*100)+'%';s.textContent=Math.round(x*100)+'%'},
+    ok:()=>{bar.style.width='100%';s.className='s ok';s.textContent='on the radio'},
+    bad:m=>{s.className='s bad';s.textContent=m;li.querySelector('.bar').remove()}}}
+async function send(files){
+  for(const f of files){
+    const j=job(f.name);
+    if(!/\\.mp3$/i.test(f.name)||!(await looksMp3(f))){j.bad('not an MP3, left out');continue}
+    await new Promise(done=>{const x=new XMLHttpRequest();
+      x.open('POST','/upload?name='+encodeURIComponent(f.name));
+      x.upload.onprogress=e=>j.bar(e.loaded/(e.total||f.size));
+      x.onload=()=>{if(x.status==200)j.ok();else{let m='failed';try{m=JSON.parse(x.responseText).error}catch(e){}j.bad(m)}done()};
+      x.onerror=()=>{j.bad('connection lost');done()};
+      x.send(f)});
+    load();
+  }
+}
+$('#pick').onchange=e=>{const f=[...e.target.files];e.target.value='';send(f)};
+$('#done').onclick=async()=>{try{await fetch('/done',{method:'POST'})}catch(e){}off()};
+load();
+</script></body></html>
+"""
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+build/
+__pycache__/
+.DS_Store
+.~*
+
+# Never commit music or WiFi passwords.
+*.mp3
+*.m4a
+*.flac
+*.nmconnection

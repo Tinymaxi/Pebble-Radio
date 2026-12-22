@@ -1,0 +1,12 @@
+#!/bin/sh
+# Pebble Radio: waits for the amplifier, lists the songs, then hands over to pebble-control.
+C=sndrpijustboomd
+T=/run/pebble/times
+now() { read up _ < /proc/uptime; echo "$1 $up" >> $T; }
+: > $T
+now start
+until [ -e /proc/asound/$C ]; do sleep 0.1; done
+now card
+find /home/pi/Music -type f -iname '*.mp3' ! -name '.*' 2>/dev/null | sort > /run/pebble/list
+[ -s /run/pebble/list ] || rm -f /run/pebble/list
+exec /usr/local/bin/pebble-control

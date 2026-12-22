@@ -1,0 +1,20 @@
+#!/bin/sh
+# Pebble Radio: the very first program the kernel starts (init= in cmdline.txt), before systemd.
+# It starts the sound in the background, gives it a head start and then hands over to the normal
+# system, whatever happens to the sound.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+[ -e /proc/uptime ] || mount -t proc proc /proc
+[ -d /sys/class ] || mount -t sysfs sysfs /sys
+[ -e /dev/null ] || mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+mkdir -p /run/pebble
+(
+  # "fixed" comes first: the amplifier's driver waits for this one (its power supply), and without
+  # it the sound came 50 seconds later.
+  modprobe -a fixed i2c-bcm2835 i2c-dev snd-soc-bcm2835-i2s snd-soc-pcm512x-i2c snd-soc-justboom-dac
+  exec /usr/local/bin/pebble-player
+) </dev/null >/run/pebble/log 2>&1 &
+# The head start: until the chime begins, 8 seconds at most.
+n=0
+while [ ! -e /run/pebble/playing ] && [ $n -lt 80 ]; do sleep 0.1; n=$((n+1)); done
+exec /sbin/init
