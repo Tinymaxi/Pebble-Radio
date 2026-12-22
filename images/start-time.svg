@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 304" width="880" height="304" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+  <title id="title">Seconds until the first sound</title>
+  <desc id="desc">Three versions of the start. Unneeded services switched off, the player as a normal service: 46.0 seconds. Player started before everything else: 54.5 seconds. The same with the driver the amplifier waits for loaded first: 4.7 seconds.</desc>
+  <rect width="880" height="304" rx="12" fill="#E9E6F0"/>
+  <text x="36" y="46" font-size="20" font-weight="600" fill="#21143F">Seconds until the first sound</text>
+  <text x="36" y="70" font-size="14" fill="#554C6E">counted from the start of the Linux kernel, a few seconds after the power comes on</text>
+  <g font-size="15" fill="#21143F">
+    <text x="36" y="110">Unneeded services switched off, the player started like any other service</text>
+    <text x="36" y="174">The player started before everything else, but the amplifier’s driver waits for another one</text>
+    <text x="36" y="238">The same, with that other driver loaded first</text>
+  </g>
+  <path d="M36 120h615a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H36z" fill="#857D9B"/>
+  <path d="M36 184h729.400a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H36z" fill="#857D9B"/>
+  <path d="M36 248h59.300a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H36z" fill="#5A3AAE"/>
+  <g font-size="16" font-weight="600" fill="#21143F">
+    <text x="665" y="137">46.0</text>
+    <text x="779" y="201">54.5</text>
+    <text x="109" y="265">4.7</text>
+  </g>
+</svg>
