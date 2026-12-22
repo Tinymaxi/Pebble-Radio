@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 516" width="540" height="516" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+  <title id="title">What starts what</title>
+  <desc id="desc">The Linux kernel starts pebble-init, which loads the drivers. pebble-init starts pebble-player at once, and systemd, the normal system, once the chime plays. pebble-player lists the songs and starts pebble-control, which looks after the switch, the buttons and the volume. pebble-control starts mpg123, which plays the songs, and pebble-upload, with its own Wi-Fi and song page, when both buttons are held for 3 seconds.</desc>
+  <defs>
+    <marker id="now" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5A3AAE"/></marker>
+    <marker id="later" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#857D9B"/></marker>
+  </defs>
+  <rect width="540" height="516" rx="12" fill="#E9E6F0"/>
+  <text x="36" y="46" font-size="20" font-weight="600" fill="#21143F">What starts what</text>
+  <text x="36" y="70" font-size="14" fill="#554C6E">The left side is all the music needs. The right side comes later.</text>
+  <g fill="none" stroke="#5A3AAE" stroke-width="2" marker-end="url(#now)">
+    <path d="M146 132V159"/>
+    <path d="M146 216V255"/>
+    <path d="M146 312V339"/>
+    <path d="M146 396V435"/>
+  </g>
+  <g fill="none" stroke="#857D9B" stroke-width="2" marker-end="url(#later)">
+    <path d="M256 188H394a6 6 0 0 1 6 6V255"/>
+    <path d="M256 368H394a6 6 0 0 1 6 6V435"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#5A3AAE" stroke-width="1.5">
+    <rect x="71" y="96" width="150" height="36" rx="18"/>
+    <rect x="36" y="160" width="220" height="56" rx="8"/>
+    <rect x="36" y="256" width="220" height="56" rx="8"/>
+    <rect x="36" y="340" width="220" height="56" rx="8"/>
+    <rect x="36" y="436" width="220" height="56" rx="8"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#857D9B" stroke-width="1.5">
+    <rect x="296" y="256" width="208" height="56" rx="8"/>
+    <rect x="296" y="436" width="208" height="56" rx="8"/>
+  </g>
+  <g font-size="16" font-weight="600" fill="#21143F" text-anchor="middle">
+    <text x="146" y="120">Linux kernel</text>
+    <text x="146" y="184">pebble-init</text>
+    <text x="146" y="280">pebble-player</text>
+    <text x="146" y="364">pebble-control</text>
+    <text x="146" y="460">mpg123</text>
+    <text x="400" y="280">systemd</text>
+    <text x="400" y="460">pebble-upload</text>
+  </g>
+  <g font-size="14" fill="#554C6E" text-anchor="middle">
+    <text x="146" y="204">loads the drivers</text>
+    <text x="146" y="300">lists the songs</text>
+    <text x="146" y="384">switch, buttons, volume</text>
+    <text x="146" y="480">plays the songs</text>
+    <text x="400" y="300">the normal system</text>
+    <text x="400" y="480">own Wi-Fi, song page</text>
+  </g>
+  <g font-size="14" fill="#554C6E">
+    <text x="158" y="241">at once</text>
+    <text x="264" y="180">once the chime plays</text>
+    <text x="264" y="360">both buttons, 3 s</text>
+  </g>
+</svg>

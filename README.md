@@ -27,7 +27,9 @@ seconds later. The rest of the system loads behind the music, where nobody notic
 
 ## Starting fast
 
-![Seconds until the first sound: 46.0 with the player as an ordinary service, 54.5 with the player started first, 4.7 with the missing driver loaded as well](images/start-time.svg)
+<p align="center">
+  <img src="images/start-time.svg" width="600" alt="Seconds until the first sound: 46.0 with the player as an ordinary service, 54.5 with the player started first, 4.7 with the missing driver loaded as well">
+</p>
 
 The Pi isn't slow because playing music is hard. It's slow because the music has to wait for
 everybody else: Bluetooth, the disk manager, the network, the daily updates. So the job was to let
@@ -50,15 +52,9 @@ starts, whatever the music is doing.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    kernel([Linux kernel]) --> init["<b>pebble-init</b><br/>loads the drivers"]
-    init -- "at once" --> player["<b>pebble-player</b><br/>lists the songs"]
-    init -- "once the chime plays" --> systemd["<b>systemd</b><br/>the normal system"]
-    player --> control["<b>pebble-control</b><br/>switch, buttons, volume"]
-    control --> mpg123["<b>mpg123</b><br/>plays the songs"]
-    control -- "both buttons, 3 s" --> upload["<b>pebble-upload</b><br/>own Wi-Fi, song page"]
-```
+<p align="center">
+  <img src="images/how-it-works.svg" width="540" alt="What starts what: the kernel starts pebble-init, then pebble-player, pebble-control and mpg123. systemd follows once the chime plays, and pebble-upload when both buttons are held for 3 seconds">
+</p>
 
 [`pebble-control`](pi/pebble-control.c) is the radio itself. It is one file of C that runs before
 almost anything else is there, so it needs nothing but the kernel, ALSA's command line tools and
