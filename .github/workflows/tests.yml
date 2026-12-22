@@ -1,0 +1,20 @@
+name: tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the radio's program and its sounds
+        run: make
+      - name: The radio's program, in a pretend radio
+        run: python3 tests/test_control.py -v
+      - name: The song page
+        run: python3 tests/test_song_page.py -v
+      - name: Break the programs on purpose and see whether the tests notice
+        run: python3 tests/break_it.py
